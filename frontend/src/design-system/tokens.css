@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root,
+html.dark {
+  color-scheme: dark;
+  --archon-canvas: #090c11;
+  --archon-surface: #0f141d;
+  --archon-surface-elevated: #141b27;
+  --archon-surface-subtle: #111722;
+  --archon-border: rgba(255, 255, 255, 0.075);
+  --archon-border-strong: rgba(255, 255, 255, 0.14);
+  --archon-text-primary: #eef2f7;
+  --archon-text-secondary: #98a4b5;
+  --archon-text-muted: #667387;
+  --archon-accent-blue: #2f81f7;
+  --archon-accent-blue-soft: rgba(47, 129, 247, 0.13);
+  --archon-accent-cyan: #58a6b8;
+  --archon-accent-cyan-soft: rgba(88, 166, 184, 0.12);
+  --archon-shadow-card: 0 12px 36px rgba(0, 0, 0, 0.34);
+  --archon-shadow-elevated: 0 24px 64px rgba(0, 0, 0, 0.56);
+  --archon-grid-line: rgba(255, 255, 255, 0.018);
+  --archon-glow-primary: rgba(47, 129, 247, 0.11);
+  --archon-glow-secondary: rgba(88, 166, 184, 0.07);
+}
+
+html.light {
+  color-scheme: light;
+  --archon-canvas: #f4f6fa;
+  --archon-surface: #ffffff;
+  --archon-surface-elevated: #f8fafd;
+  --archon-surface-subtle: #eef2f7;
+  --archon-border: rgba(15, 23, 42, 0.085);
+  --archon-border-strong: rgba(15, 23, 42, 0.16);
+  --archon-text-primary: #0f172a;
+  --archon-text-secondary: #475569;
+  --archon-text-muted: #64748b;
+  --archon-accent-blue: #1d6fe8;
+  --archon-accent-blue-soft: rgba(29, 111, 232, 0.1);
+  --archon-accent-cyan: #2a7f92;
+  --archon-accent-cyan-soft: rgba(42, 127, 146, 0.1);
+  --archon-shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --archon-shadow-elevated: 0 20px 48px rgba(15, 23, 42, 0.12);
+  --archon-grid-line: rgba(15, 23, 42, 0.028);
+  --archon-glow-primary: rgba(29, 111, 232, 0.07);
+  --archon-glow-secondary: rgba(42, 127, 146, 0.05);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--archon-canvas);
+    color: var(--archon-text-primary);
+    font-family: var(--font-sans);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--archon-accent-blue);
+    outline-offset: 2px;
+  }
+}
