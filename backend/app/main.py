@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
-from app.database.session import init_db
+from app.database.migrations import run_migrations
 
 
 def _configure_logging(log_level: str) -> None:
@@ -28,8 +28,8 @@ def _configure_logging(log_level: str) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Initialize foundational resources on startup."""
-    init_db()
+    """Run Alembic database migrations on startup."""
+    run_migrations()
     yield
 
 

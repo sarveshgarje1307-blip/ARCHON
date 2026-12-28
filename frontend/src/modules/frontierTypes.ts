@@ -1,3 +1,5 @@
+import type { OracleTraceSummary } from "../services/intelligenceService";
+
 export type FrontierView = "command" | "console" | "chronicle" | "control";
 
 export interface DemoTaskItem {
@@ -62,9 +64,14 @@ export interface BeaconNotification {
 
 export interface ConsoleEntry {
   id: string;
-  role: "user" | "archon-preview";
+  requestId: string;
+  role: "user" | "assistant";
   content: string;
   timestamp: string;
   scope: string;
-  mode: "live-system" | "interface-preview";
+  providerId: string | null;
+  modelId: string | null;
+  responseMode: string | null;
+  isDeterministicDev: boolean;
+  oracle?: OracleTraceSummary;
 }

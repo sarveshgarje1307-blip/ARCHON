@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -18,6 +19,16 @@ import type {
   FrontierView,
 } from "../modules/frontierTypes";
 import type { SystemHealthState } from "../hooks/useSystemHealth";
+import {
+  extractErrorMessage,
+  fetchConversationDetail,
+  fetchConversations,
+  fetchIntelligenceStatus,
+  sendIntelligenceMessage,
+  type ConversationSummary,
+  type IntelligenceStatusResponse,
+} from "../services/intelligenceService";
+import { createSubmissionGate } from "../services/submissionGuard";
 
 interface FrontierContextValue {
   activeView: FrontierView;
@@ -35,63 +46,31 @@ interface FrontierContextValue {
   unreadCount: number;
   markAllNotificationsRead: () => void;
   dismissNotification: (id: string) => void;
+  activeConversationId: string | null;
+  conversations: ConversationSummary[];
   consoleEntries: ConsoleEntry[];
-  submitConsolePrompt: (prompt: string, scope?: string) => void;
-  clearConsole: () => void;
+  consoleLoading: boolean;
+  consoleError: string | null;
+  intelligenceStatus: IntelligenceStatusResponse | null;
+  submitConsolePrompt: (prompt: string, scope?: string) => Promise<void>;
+  selectConversation: (conversationId: string) => Promise<void>;
+  startNewConversation: () => void;
+  refreshIntelligenceStatus: () => Promise<void>;
   toastMessage: string | null;
   notifyToast: (message: string) => void;
 }
 
 const FrontierContext = createContext<FrontierContextValue | null>(null);
 
-function buildConsolePreviewReply(
-  prompt: string,
-  scope: string,
-  healthState: SystemHealthState
-): { content: string; mode: "live-system" | "interface-preview" } {
-  const normalized = prompt.toLowerCase();
-  const { data, error, latencyMs } = healthState;
-
-  if (
-    normalized.includes("health") ||
-    normalized.includes("status") ||
-    normalized.includes("backend") ||
-    normalized.includes("sqlite") ||
-    normalized.includes("database")
-  ) {
-    if (error || !data) {
-      return {
-        mode: "live-system",
-        content: `Live Diagnostic Result: Backend is currently unreachable (${error ?? "connection failed"}). Verify Uvicorn is running on 127.0.0.1:8000.`,
-      };
-    }
-
-    return {
-      mode: "live-system",
-      content: `Live Diagnostic Result: ${data.system} v${data.version} is "${data.status}". Backend core is "${data.components.backend}" and SQLite storage is "${data.components.database}"${latencyMs !== null ? ` (${latencyMs} ms probe latency)` : ""}.`,
-    };
+function formatTurnTime(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return iso;
   }
-
-  if (normalized.includes("demo") || normalized.includes("milestone") || normalized.includes("live")) {
-    return {
-      mode: "live-system",
-      content:
-        "Live vs. Preview Boundary: Backend connectivity, SQLite health verification, latency telemetry, theme persistence, search, and navigation are real. Tasks, schedules, academic charts, and AI reasoning responses are FRONTIER Milestone 2 interface previews pending backend intelligence modules.",
-    };
-  }
-
-  if (normalized.includes("security") || normalized.includes("local")) {
-    return {
-      mode: "live-system",
-      content:
-        "Security Posture: Backend binds to 127.0.0.1:8000, frontend binds to 127.0.0.1:5173, external font CDNs and external telemetry are disabled, and SQLite storage remains local under storage/database/archon.db.",
-    };
-  }
-
-  return {
-    mode: "interface-preview",
-    content: `[Interface Preview — AI Engine Not Connected] Received prompt under "${scope}" scope: "${prompt}". Provider-independent intelligence orchestration will be implemented in a future backend milestone; no external AI API was contacted.`,
-  };
+  return parsed.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export function FrontierProvider({
@@ -108,7 +87,18 @@ export function FrontierProvider({
   const [tasks, setTasks] = useState<DemoTaskItem[]>(DEMO_TASKS);
   const [notifications, setNotifications] =
     useState<BeaconNotification[]>(DEMO_NOTIFICATIONS);
+
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(
+    null
+  );
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [consoleEntries, setConsoleEntries] = useState<ConsoleEntry[]>([]);
+  const [consoleLoading, setConsoleLoading] = useState(false);
+  const [consoleError, setConsoleError] = useState<string | null>(null);
+  const [intelligenceStatus, setIntelligenceStatus] =
+    useState<IntelligenceStatusResponse | null>(null);
+
+  const consoleGateRef = useRef(createSubmissionGate());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const notifyToast = useCallback((message: string) => {
@@ -138,6 +128,23 @@ export function FrontierProvider({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const refreshIntelligenceStatus = useCallback(async () => {
+    try {
+      const [statusData, convList] = await Promise.all([
+        fetchIntelligenceStatus(),
+        fetchConversations(),
+      ]);
+      setIntelligenceStatus(statusData);
+      setConversations(convList);
+    } catch {
+      // Backend connectivity status is surfaced via healthState and consoleError.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshIntelligenceStatus();
+  }, [refreshIntelligenceStatus]);
 
   const setActiveView = useCallback((view: FrontierView) => {
     setActiveViewState(view);
@@ -183,42 +190,105 @@ export function FrontierProvider({
   }, []);
 
   const submitConsolePrompt = useCallback(
-    (prompt: string, scope = "System & Workspace") => {
+    async (prompt: string, scope = "System & Workspace") => {
       const trimmed = prompt.trim();
-      if (!trimmed) {
+      if (!trimmed || consoleGateRef.current.isInFlight()) {
         return;
       }
-      const timeLabel = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
+
+      await consoleGateRef.current.run(async () => {
+        setConsoleLoading(true);
+        setConsoleError(null);
+
+        try {
+          const res = await sendIntelligenceMessage({
+            message: trimmed,
+            conversation_id: activeConversationId,
+            scope,
+          });
+
+          setActiveConversationId(res.conversation_id);
+
+          const userEntry: ConsoleEntry = {
+            id: res.user_message.id,
+            requestId: res.request_id,
+            role: "user",
+            content: res.user_message.content,
+            timestamp: formatTurnTime(res.user_message.created_at),
+            scope: res.scope,
+            providerId: null,
+            modelId: null,
+            responseMode: null,
+            isDeterministicDev: false,
+          };
+
+          const assistantEntry: ConsoleEntry = {
+            id: res.assistant_message.id,
+            requestId: res.request_id,
+            role: "assistant",
+            content: res.assistant_message.content,
+            timestamp: formatTurnTime(res.assistant_message.created_at),
+            scope: res.scope,
+            providerId: res.provider.provider_id,
+            modelId: res.provider.model_id,
+            responseMode: res.provider.response_mode,
+            isDeterministicDev: res.provider.is_deterministic_dev,
+            oracle: res.oracle,
+          };
+
+          setConsoleEntries((prev) => [...prev, userEntry, assistantEntry]);
+
+          const updatedConvs = await fetchConversations();
+          setConversations(updatedConvs);
+        } catch (err) {
+          setConsoleError(
+            extractErrorMessage(
+              err,
+              "Unable to reach ARCHON intelligence core on localhost."
+            )
+          );
+        } finally {
+          setConsoleLoading(false);
+        }
       });
-
-      const userEntry: ConsoleEntry = {
-        id: `usr-${Date.now()}`,
-        role: "user",
-        content: trimmed,
-        timestamp: timeLabel,
-        scope,
-        mode: "interface-preview",
-      };
-
-      const reply = buildConsolePreviewReply(trimmed, scope, healthState);
-      const replyEntry: ConsoleEntry = {
-        id: `sys-${Date.now() + 1}`,
-        role: "archon-preview",
-        content: reply.content,
-        timestamp: timeLabel,
-        scope,
-        mode: reply.mode,
-      };
-
-      setConsoleEntries((prev) => [...prev, userEntry, replyEntry]);
     },
-    [healthState]
+    [activeConversationId]
   );
 
-  const clearConsole = useCallback(() => {
+  const selectConversation = useCallback(async (conversationId: string) => {
+    setConsoleLoading(true);
+    setConsoleError(null);
+    try {
+      const detail = await fetchConversationDetail(conversationId);
+      setActiveConversationId(detail.conversation.id);
+      setConsoleEntries(
+        detail.messages.map((msg) => ({
+          id: msg.id,
+          requestId: msg.request_id,
+          role: msg.role === "user" ? "user" : "assistant",
+          content: msg.content,
+          timestamp: formatTurnTime(msg.created_at),
+          scope: detail.conversation.scope,
+          providerId: msg.provider_id,
+          modelId: msg.model_id,
+          responseMode: msg.response_mode,
+          isDeterministicDev: msg.response_mode === "deterministic_development",
+          oracle: msg.oracle ?? undefined,
+        }))
+      );
+    } catch (err) {
+      setConsoleError(
+        extractErrorMessage(err, "Failed to load conversation history.")
+      );
+    } finally {
+      setConsoleLoading(false);
+    }
+  }, []);
+
+  const startNewConversation = useCallback(() => {
+    setActiveConversationId(null);
     setConsoleEntries([]);
+    setConsoleError(null);
   }, []);
 
   const liveHealthAlert = useMemo<BeaconNotification | null>(() => {
@@ -279,9 +349,16 @@ export function FrontierProvider({
         unreadCount,
         markAllNotificationsRead,
         dismissNotification,
+        activeConversationId,
+        conversations,
         consoleEntries,
+        consoleLoading,
+        consoleError,
+        intelligenceStatus,
         submitConsolePrompt,
-        clearConsole,
+        selectConversation,
+        startNewConversation,
+        refreshIntelligenceStatus,
         toastMessage,
         notifyToast,
       }}

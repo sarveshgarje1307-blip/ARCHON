@@ -42,6 +42,7 @@ def create_db_engine(database_url: str | None = None) -> Engine:
         def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON;")
+            cursor.execute("PRAGMA busy_timeout=5000;")
             if not is_memory:
                 cursor.execute("PRAGMA journal_mode=WAL;")
             cursor.close()
@@ -53,9 +54,11 @@ engine = create_db_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-def init_db() -> None:
-    """Initialize database schema metadata."""
-    Base.metadata.create_all(bind=engine)
+def init_test_db(target_engine: Engine | None = None) -> None:
+    """Create schema metadata directly for isolated in-memory test engines."""
+    import app.database.models  # noqa: F401
+
+    Base.metadata.create_all(bind=target_engine or engine)
 
 
 def get_db() -> Generator[Session, None, None]:

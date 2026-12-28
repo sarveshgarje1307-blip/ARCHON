@@ -25,7 +25,7 @@ export const COMPASS_ITEMS: NavItem[] = [
   {
     id: "console",
     label: "CONSOLE",
-    subtitle: "AI Interface Preview",
+    subtitle: "ARCHON CORE Interface",
     icon: Terminal,
   },
   {
